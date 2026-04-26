@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+pip-wheel-metadata/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+
+# ML artifacts — large / generated
+runs/
+models/checkpoints/
+*.pt
+*.pth
+*.zip
+*.pkl
+*.onnx
+
+# Dataset — images and labels are large binary blobs
+data/VampireSurvivor.yolov8/
+data/screenshots/
+
+# Diagnostic outputs
+eval/diag_*.png
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+**/.DS_Store
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Logs
+*.log
+tensorboard/
+
+# Secrets / local config
+.env.local
+config.local.py

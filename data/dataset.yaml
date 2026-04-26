@@ -1,0 +1,10 @@
+path: ../data/VampireSurvivor.yolov8
+train: train/images
+val:   valid/images
+
+nc: 4
+names:
+  0: player
+  1: enemy
+  2: xp_gem
+  3: level_up_card
