@@ -23,14 +23,20 @@ sys.path.insert(0, str(ROOT))
 
 from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
-from stable_baselines3.common.vec_env import VecNormalize, DummyVecEnv
-from stable_baselines3.common.callbacks import (
-    CheckpointCallback,
-    EvalCallback,
-)
+from stable_baselines3.common.vec_env import VecNormalize, DummyVecEnv, VecFrameStack
+from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 
 from env.vampire_env import VampireSurvivorsEnv
+
+N_STACK = 3  # Fix B: stack 3 frames so agent perceives enemy motion
+
+
+def linear_schedule(start: float, end: float):
+    """Linearly decay from `start` (progress=1.0) to `end` (progress=0.0)."""
+    def _schedule(progress_remaining: float) -> float:
+        return end + (start - end) * progress_remaining
+    return _schedule
 
 
 def find_latest_checkpoint(ckpt_dir: Path) -> tuple[Path, Path, int] | None:
@@ -69,6 +75,9 @@ def train(args):
     # n_envs=1 uses DummyVecEnv (in-process); >1 spawns subprocesses.
     # Only use n_envs>1 if you have multiple game instances available.
     vec_env = make_vec_env(make_env(), n_envs=args.n_envs, vec_env_cls=DummyVecEnv)
+    # Fix B: stack N_STACK frames → obs_dim = 103 * 3 = 309.
+    # VecFrameStack must wrap BEFORE VecNormalize so normalisation sees stacked obs.
+    vec_env = VecFrameStack(vec_env, n_stack=N_STACK)
 
     latest = find_latest_checkpoint(ckpt_dir) if args.resume else None
     if latest is not None:
@@ -99,31 +108,32 @@ def train(args):
         finally:
             _torch.load = _orig_load
 
-        # Apply tuned hyperparams on resume
-        model.n_epochs   = 4
-        model.vf_coef    = 1.0
-        model.batch_size = 128
-        model.ent_coef   = 0.03  # entropy at 75k was -1.95, agent over-committing too early
+        # Apply tuned hyperparams on resume — keep in sync with fresh-start values above
+        model.n_epochs        = 8
+        model.vf_coef         = 1.0
+        model.batch_size      = 256
+        model.ent_coef        = linear_schedule(0.05, 0.005)
+        model.learning_rate   = linear_schedule(3e-4, 1e-4)
+        model.gamma           = 0.995
         reset_num_timesteps = False
     else:
         vec_env = VecNormalize(vec_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
 
-        # Bigger network for 103-dim spatial observation. Default [64,64] underfits
-        # complex enemy/gem position patterns; [256,256] is standard for this scale.
+        # 309-dim input (103 * 3 frames). [256,256] handles both scale and depth.
         policy_kwargs = dict(net_arch=dict(pi=[256, 256], vf=[256, 256]))
 
         model = PPO(
             policy="MlpPolicy",
             env=vec_env,
-            learning_rate=3e-4,
+            learning_rate=linear_schedule(3e-4, 1e-4),  # decay: 3e-4→1e-4 over training
             n_steps=2048,
-            batch_size=128,       # bumped from 64: less noisy gradients
-            n_epochs=4,           # was 10: clip_fraction was hitting 0.34, too aggressive
-            gamma=0.99,
+            batch_size=256,   # was 128; larger batch → stabler grads; same 64 opt steps/rollout
+            n_epochs=8,       # was 4; more passes per rollout; env is slow so CPU time is free
+            gamma=0.995,      # at ~7 fps, 0.995 ≈ 60s game-time horizon
             gae_lambda=0.95,
             clip_range=0.2,
-            ent_coef=0.03,        # was 0.01: entropy dropped to -1.95 at 75k, agent over-committing early
-            vf_coef=1.0,          # was 0.5: explained_variance ~0, boost value learning
+            ent_coef=linear_schedule(0.05, 0.005),  # Fix C: 0.05→0.005 over training
+            vf_coef=1.0,
             max_grad_norm=0.5,
             policy_kwargs=policy_kwargs,
             tensorboard_log=str(log_dir),
@@ -133,7 +143,7 @@ def train(args):
         reset_num_timesteps = True
 
     checkpoint_cb = CheckpointCallback(
-        save_freq=max(25_000 // args.n_envs, 1),
+        save_freq=max(10_000 // args.n_envs, 1),
         save_path=str(ckpt_dir),
         name_prefix="ppo_vs",
         save_vecnormalize=True,

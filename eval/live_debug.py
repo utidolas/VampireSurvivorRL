@@ -22,7 +22,7 @@ from env.vampire_env import VampireSurvivorsEnv
 
 
 def main():
-    env = VampireSurvivorsEnv(step_delay=0.15)
+    env = VampireSurvivorsEnv()
     obs, info = env.reset()
 
     total_reward = 0.0
@@ -32,6 +32,13 @@ def main():
     print("LIVE DIAGNOSTIC — press Ctrl+C to stop")
     print("=" * 70)
 
+    # Obs layout (103 dims — Fix D: player x,y removed):
+    #   [0:40]     20 enemies × 2 (x, y)
+    #   [40:100]   30 gems × 2 (x, y)
+    #   [100]      level_up flag
+    #   [101]      HP
+    #   [102]      elapsed time normalised
+
     try:
         while True:
             action = env.action_space.sample()
@@ -39,27 +46,26 @@ def main():
             total_reward += reward
             step += 1
 
-            # Decode observation for display
-            player_xy = obs[0:2]
-            n_enemies_detected = sum(1 for i in range(20) if obs[2 + i*2] > 0)
-            n_gems_detected    = sum(1 for i in range(30) if obs[42 + i*2] > 0)
-            level_up           = obs[-1] > 0.5
+            n_enemies = sum(1 for i in range(20) if obs[i*2] > 0)
+            n_gems    = sum(1 for i in range(30) if obs[40 + i*2] > 0)
+            level_up  = obs[100] > 0.5
+            hp_obs    = obs[101]
+            t_norm    = obs[102]
 
-            action_name = (
-                f"move={action}" if action <= 8
-                else f"upgrade={action - 9}"
-            )
+            action_name = f"move={action}"
 
             print(
                 f"step={step:5d}  "
-                f"act={action_name:<12s}  "
+                f"act={action_name:<8s}  "
                 f"rew={reward:+6.3f}  "
                 f"total={total_reward:+8.2f}  "
-                f"hp={info.get('hp', '?'):>5}  "
-                f"player=({player_xy[0]:.2f},{player_xy[1]:.2f})  "
-                f"enemies={n_enemies_detected:2d}  "
-                f"gems={n_gems_detected:2d}  "
-                f"lvlup={'YES' if level_up else 'no ':>3s}"
+                f"hp={hp_obs:.2f}  "
+                f"t={t_norm:.3f}  "
+                f"enemies={n_enemies:2d}  "
+                f"gems={n_gems:2d}  "
+                f"kills={info.get('kills', 0):3d}  "
+                f"danger={info.get('danger', 0):.2f}  "
+                f"lvlup={'YES' if level_up else 'no '}"
             )
 
             if terminated or truncated:
