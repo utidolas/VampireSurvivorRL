@@ -88,11 +88,17 @@ def evaluate(args):
             f"level={ep_info.get('level', '?')}  kills={ep_info.get('kills', '?')}"
         )
 
+    PHASE1_EXIT_STEPS = 4200  # median ≥ 4200 steps (~10 min at 7fps) = Phase 1 complete
+
+    median_steps = float(np.median(episode_lengths))
+    phase1_pass = median_steps >= PHASE1_EXIT_STEPS
+
     print("\n--- Summary ---")
-    print(f"Mean return : {np.mean(episode_returns):.2f} ± {np.std(episode_returns):.2f}")
-    print(f"Mean steps  : {np.mean(episode_lengths):.0f}")
-    print(f"Mean level  : {np.mean(episode_levels):.1f}")
-    print(f"Mean kills  : {np.mean(episode_kills):.0f}")
+    print(f"Mean return  : {np.mean(episode_returns):.2f} ± {np.std(episode_returns):.2f}")
+    print(f"Mean steps   : {np.mean(episode_lengths):.0f}")
+    print(f"Median steps : {median_steps:.0f}  {'✓ PHASE 1 COMPLETE' if phase1_pass else f'✗ need {PHASE1_EXIT_STEPS} (gap: {PHASE1_EXIT_STEPS - median_steps:.0f})'}")
+    print(f"Mean level   : {np.mean(episode_levels):.1f}")
+    print(f"Mean kills   : {np.mean(episode_kills):.0f}")
 
     if args.record and frames:
         import imageio

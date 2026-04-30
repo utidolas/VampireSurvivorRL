@@ -31,6 +31,7 @@ data/screenshots/
 
 # Diagnostic outputs
 eval/diag_*.png
+CONTEXT.md
 
 # macOS
 .DS_Store

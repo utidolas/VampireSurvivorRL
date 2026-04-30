@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import VecNormalize, DummyVecEnv, VecFrameStack
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 
 from env.vampire_env import VampireSurvivorsEnv
@@ -37,6 +37,34 @@ def linear_schedule(start: float, end: float):
     def _schedule(progress_remaining: float) -> float:
         return end + (start - end) * progress_remaining
     return _schedule
+
+
+class EntCoefScheduleCallback(BaseCallback):
+    """
+    SB3 PPO expects `ent_coef` to be a float (it is multiplied with a Torch Tensor in PPO.train()).
+    If we want a schedule, we must update `model.ent_coef` ourselves via a callback.
+    """
+
+    def __init__(self, schedule, verbose: int = 0):
+        super().__init__(verbose=verbose)
+        self._schedule = schedule
+
+    def _apply(self) -> None:
+        # SB3 uses progress_remaining: 1.0 at start, 0.0 at end
+        progress = float(getattr(self.model, "_current_progress_remaining", 1.0))
+        self.model.ent_coef = float(self._schedule(progress))
+        # Helpful to track in TensorBoard (and makes debugging schedules easier)
+        self.logger.record("train/ent_coef", float(self.model.ent_coef))
+
+    def _on_training_start(self) -> None:
+        self._apply()
+
+    def _on_rollout_end(self) -> None:
+        # Called right before PPO.train() runs for this rollout
+        self._apply()
+
+    def _on_step(self) -> bool:
+        return True
 
 
 def find_latest_checkpoint(ckpt_dir: Path) -> tuple[Path, Path, int] | None:
@@ -71,6 +99,7 @@ def train(args):
     log_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"[PPO] run={run_name}  timesteps={args.timesteps}  n_envs={args.n_envs}")
+    ent_coef_schedule = linear_schedule(0.05, 0.005)
 
     # n_envs=1 uses DummyVecEnv (in-process); >1 spawns subprocesses.
     # Only use n_envs>1 if you have multiple game instances available.
@@ -112,8 +141,10 @@ def train(args):
         model.n_epochs        = 8
         model.vf_coef         = 1.0
         model.batch_size      = 256
-        model.ent_coef        = linear_schedule(0.05, 0.005)
+        model.ent_coef        = 0.05
         model.learning_rate   = linear_schedule(3e-4, 1e-4)
+        # SB3 caches `lr_schedule` during setup; refresh it so the new schedule is used.
+        model._setup_lr_schedule()
         model.gamma           = 0.995
         reset_num_timesteps = False
     else:
@@ -132,7 +163,7 @@ def train(args):
             gamma=0.995,      # at ~7 fps, 0.995 ≈ 60s game-time horizon
             gae_lambda=0.95,
             clip_range=0.2,
-            ent_coef=linear_schedule(0.05, 0.005),  # Fix C: 0.05→0.005 over training
+            ent_coef=0.05,  # PPO expects a float; schedule applied via EntCoefScheduleCallback
             vf_coef=1.0,
             max_grad_norm=0.5,
             policy_kwargs=policy_kwargs,
@@ -151,7 +182,7 @@ def train(args):
 
     model.learn(
         total_timesteps=args.timesteps,
-        callback=checkpoint_cb,
+        callback=CallbackList([EntCoefScheduleCallback(ent_coef_schedule), checkpoint_cb]),
         progress_bar=True,
         reset_num_timesteps=reset_num_timesteps,
     )
